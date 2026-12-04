@@ -5828,76 +5828,6 @@ async function copyPageText(itemId, btn){
     badge('Could not copy the page text. Try again, or open Preview page and select it.', 'err');
   } finally { if (btn) btn.disabled = false; }
 }
-
-/* Download images (Jhen 04/12/2026): every photo on a page, blog or LinkedIn article in one ZIP, numbered in page
-   order, plus IMAGES.txt saying where each one sits and its alt text. Logos, icons and badges are skipped (same rule
-   as the card photo). A photo hosted on the client's own website usually blocks downloads from other sites, so it is
-   listed in IMAGES.txt with its address instead (it is already on their site). */
-function imgZipList(r, html){
-  const list = [], seen = {};
-  const add = (url, alt, where) => {
-    url = String(url || '').trim(); if (!/^https?:\/\//i.test(url)) return;
-    if (seen[url]) { if (!seen[url].alt && alt) seen[url].alt = alt; return; }   // same photo twice (desktop and mobile copy): keep the alt text
-    const file = (url.split(/[?#]/)[0].split('/').pop() || '').toLowerCase();
-    if (/\.(svg|gif)$/.test(file) || /^(logo|icon|favicon|avatar|badge)/.test(file)) return;
-    if (/(^|[-_])(background|bg|pattern|texture)([-_.]|$)/.test(file)) return;   // a section background is design, not a photo
-    const x = { url: url, alt: alt || '', where: where || '' }; seen[url] = x; list.push(x);
-  };
-  if (r.banner_url) add(r.banner_url, '', 'Banner');
-  if (html) {
-    const doc = document.createElement('div'); doc.innerHTML = String(html);
-    // Where: the heading of the block the photo sits in (its card, section or hero), else the heading just before it.
-    const where = (img) => {
-      for (let p = img.parentElement; p && p !== doc; p = p.parentElement) {
-        const hd = p.querySelector('h1,h2,h3,h4'); if (hd) return 'With "' + hd.textContent.replace(/\s+/g, ' ').trim().slice(0, 90) + '"';
-      }
-      return '';
-    };
-    let before = 'Top of the page';
-    doc.querySelectorAll('h1,h2,h3,h4,img').forEach(el => {
-      if (el.tagName.toUpperCase() !== 'IMG') { before = 'After "' + el.textContent.replace(/\s+/g, ' ').trim().slice(0, 90) + '"'; return; }
-      const w = +(el.getAttribute('width') || 0), h = +(el.getAttribute('height') || 0);
-      if ((w && w <= 120) || (h && h <= 120)) return;
-      add(el.getAttribute('src'), el.getAttribute('alt'), where(el) || before);
-    });
-  }
-  if (r.image_url) add(r.image_url, '', 'Post image');
-  if (r.card_image_url) add(r.card_image_url, '', 'Card photo in the hub (not on the page itself)');
-  return list;
-}
-async function downloadImages(itemId, btn){
-  const r = ITEMS.find(x => x.id === itemId) || {};
-  if (btn) btn.disabled = true; badge('Collecting the images…');
-  try {
-    const [{ data: art }, JSZip] = await Promise.all([
-      sb.from('ch_item_articles').select('html,meta,version').eq('item_id', itemId).maybeSingle(), loadJsZip()]);
-    const list = imgZipList(r, art && art.html);
-    if (!list.length) { badge('No photos on this one.', 'err'); return; }
-    const zip = new JSZip();
-    await Promise.all(list.map(async (x, i) => {
-      let base = '';
-      try { base = decodeURIComponent(x.url.split(/[?#]/)[0].split('/').pop() || ''); } catch (e) {}
-      base = (base || 'image').replace(/[^\w.-]+/g, '-');
-      if (!/\.(jpe?g|png|webp|avif)$/i.test(base)) base += '.jpg';
-      x.name = String(i + 1).padStart(2, '0') + '-' + base;
-      try { const res = await fetch(x.url); if (!res.ok) throw new Error(); zip.file(x.name, await res.blob()); x.ok = true; }
-      catch (e) { x.ok = false; }
-    }));
-    const got = list.filter(x => x.ok).length;
-    zip.file('IMAGES.txt', (r.title || '') + '\nPhotos in page order: where each one goes and its alt text.\n\n'
-      + list.map(x => (x.ok ? x.name : 'Not in the ZIP (the website it is on blocks downloads). It is already on the site: ' + x.url)
-        + '\n   Where: ' + x.where + (x.alt ? '\n   Alt text: ' + x.alt : '')).join('\n\n') + '\n');
-    const blob = await zip.generateAsync({ type: 'blob' });
-    const slug = String((art && art.meta && art.meta.slug) || r.title || 'images').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 60) || 'images';
-    const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = slug + '-images.zip';
-    document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 4000);
-    sb.rpc('ch_log_team_event', { p_item_id: itemId, p_kind: 'pack_downloaded', p_detail: { version: art && art.version, how: 'downloaded images' } });
-    badge(got === list.length ? got + ' photo' + (got === 1 ? '' : 's') + ' downloaded.'
-      : got + ' of ' + list.length + ' photos downloaded. IMAGES.txt lists the rest, already on the client\'s site.', 'ok');
-  } catch (e) {
-    badge('Could not build the images ZIP. Try again.', 'err');
-  } finally { if (btn) btn.disabled = false; }
-}
 $('codeClose').addEventListener('click', closeCode);
 $('codeModal').addEventListener('click', e => { if (e.target.id === 'codeModal') closeCode(); });
 document.addEventListener('keydown', e => { if (e.key === 'Escape' && !$('codeModal').hidden) closeCode(); });
@@ -8334,7 +8264,6 @@ function picCard(r, staff){
         ? '<button class="notebtn wpbtn" type="button" data-wppack="'+id+'" title="HTML with headings, photos, SEO details and schema, ready for WordPress">WordPress pack</button>'
           + '<button class="notebtn wpbtn" type="button" data-wpcopy="'+id+'" title="See the post and its HTML, then copy it for a WordPress Custom HTML block">View &amp; copy HTML</button>' : '')
       + (art && pg ? '<button class="notebtn wpbtn" type="button" data-pagecopy="'+id+'" title="Copy the page copy from the H1 to the last FAQ, with headings and lists, to paste into any website editor">Copy page text</button>' : '')
-      + (art ? '<button class="notebtn wpbtn" type="button" data-imgzip="'+id+'" title="Download every photo on this piece as a ZIP, in page order, with a list of where each one goes and its alt text">Download images</button>' : '')
       + (art && li
         ? '<button class="notebtn wpbtn" type="button" data-lipack="'+id+'" title="Article ready to paste, banner, meta and promo post">LinkedIn pack</button>' : '')
       + (canMark
@@ -8492,7 +8421,6 @@ function itemCard(r, staff){
           ? '<button class="notebtn wpbtn" type="button" data-wppack="'+id+'" title="HTML with headings, photos, SEO details and schema, ready for WordPress">WordPress pack</button>'
             + '<button class="notebtn wpbtn" type="button" data-wpcopy="'+id+'" title="See the post and its HTML, then copy it for a WordPress Custom HTML block">View &amp; copy HTML</button>' : '')
       + (staff && ARTICLES[r.id] && isPage(r) ? '<button class="notebtn wpbtn" type="button" data-pagecopy="'+id+'" title="Copy the page copy from the H1 to the last FAQ, with headings and lists, to paste into any website editor">Copy page text</button>' : '')
-      + (staff && ARTICLES[r.id] ? '<button class="notebtn wpbtn" type="button" data-imgzip="'+id+'" title="Download every photo on this piece as a ZIP, in page order, with a list of where each one goes and its alt text">Download images</button>' : '')
       + (staff && art && li
           ? '<button class="notebtn wpbtn" type="button" data-lipack="'+id+'" title="Article ready to paste, banner, meta and promo post">LinkedIn pack</button>' : '')
       // One-off (Jhen 15/10/2026): a blog written in Google Docs opens its doc from Read & comment.
@@ -8904,7 +8832,6 @@ function wireMonthBrief(el, t){
   }));
   el.querySelectorAll('[data-wpcopy]').forEach(b => b.addEventListener('click', () => copyWpHtml(b.dataset.wpcopy, b)));
   el.querySelectorAll('[data-pagecopy]').forEach(b => b.addEventListener('click', () => copyPageText(b.dataset.pagecopy, b)));
-  el.querySelectorAll('[data-imgzip]').forEach(b => b.addEventListener('click', () => downloadImages(b.dataset.imgzip, b)));
   el.querySelectorAll('[data-lipack]').forEach(b => b.addEventListener('click', () => buildLinkedInPack(b.dataset.lipack, b)));
   el.querySelectorAll('[data-lipost]').forEach(b => b.addEventListener('click', () => openLinkedInPreview(b.dataset.lipost)));
   el.querySelectorAll('[data-promo]').forEach(b => b.addEventListener('click', () => {
